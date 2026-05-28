@@ -15,7 +15,13 @@ app.use(express.json());
 // ===============================
 // Resend setup
 // ===============================
-const resend = new Resend(process.env.RESEND_API_KEY);
+let resend;
+try {
+  resend = new Resend(process.env.RESEND_API_KEY);
+} catch (err) {
+  console.warn("⚠️  Resend not configured. Email sending disabled.");
+  resend = null;
+}
 
 // ===============================
 // Health / Test Routes
@@ -51,9 +57,12 @@ app.post("/api/contact", (req, res) => {
     message: "Message sent successfully",
   });
 
-  // ===============================
-  // 🔥 Background Email Sending
-  // ===============================
+  // Background Email Sending
+  if (!resend) {
+    console.log("Email sending disabled. Message from:", name);
+    return;
+  }
+
   (async () => {
     try {
       // Send email to YOU

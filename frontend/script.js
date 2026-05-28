@@ -223,10 +223,10 @@ const TypewriterEffect = (() => {
   const WORDS = [
     "scalable backend systems",
     "robust APIs",
-    "data-driven services",
-    "reliable microservices",
-    "secure server-side systems",
+    "reliable infrastructure",
+    "secure databases",
     "distributed systems",
+    "high-performance services",
   ];
 
   const TYPE_SPEED = 80; // ms per character when typing
@@ -752,45 +752,85 @@ const ModalController = (() => {
 
   const caseStudyContainer = document.getElementById("modal-case-study");
 
+  function createCaseGroup(labelText, valueText) {
+    const group = document.createElement("div");
+    group.className = "modal-case-group";
+
+    const label = document.createElement("div");
+    label.className = "modal-case-label";
+    label.textContent = labelText;
+
+    const text = document.createElement("div");
+    text.className = "modal-case-text";
+    text.textContent = valueText;
+
+    group.append(label, text);
+    return group;
+  }
+
+  function createCaseListGroup(labelText, items) {
+    const group = document.createElement("div");
+    group.className = "modal-case-group is-list";
+
+    const label = document.createElement("div");
+    label.className = "modal-case-label";
+    label.textContent = labelText;
+
+    const list = document.createElement("ul");
+    list.className = "modal-case-list";
+
+    items.forEach((itemText) => {
+      const item = document.createElement("li");
+      item.textContent = itemText;
+      list.append(item);
+    });
+
+    group.append(label, list);
+    return group;
+  }
+
   function renderCaseStudy(card) {
     if (!caseStudyContainer) return;
 
-    const overview = card.dataset.caseOverview;
-    const points = card.dataset.casePoints;
+    const overview = card.dataset.caseOverview?.trim();
+    const problem = card.dataset.caseProblem?.trim();
+    const architecture = card.dataset.caseArchitecture?.trim();
+    const value = card.dataset.caseValue?.trim();
+    const decisions = (card.dataset.caseDecisions || "")
+      .split("|")
+      .map((decision) => decision.trim())
+      .filter(Boolean);
 
-    if (!overview && !points) {
-      caseStudyContainer.innerHTML = "";
+    if (!overview && !problem && !architecture && !value && !decisions.length) {
+      caseStudyContainer.replaceChildren();
       return;
     }
 
-    const items = points
-      ? points
-          .split("|")
-          .map((p) => p.trim())
-          .filter(Boolean)
-      : [];
+    caseStudyContainer.replaceChildren();
 
-    const parts = [];
-    if (overview) {
-      parts.push(`
-                <div class="modal-case-group">
-                    <div class="modal-case-label">Overview</div>
-                    <div class="modal-case-text">${overview}</div>
-                </div>
-            `);
+    const sections = [
+      ["Overview", overview],
+      ["Problem", problem],
+      ["Architecture", architecture],
+    ];
+
+    sections.forEach(([label, content]) => {
+      if (content) {
+        caseStudyContainer.append(createCaseGroup(label, content));
+      }
+    });
+
+    if (decisions.length) {
+      caseStudyContainer.append(
+        createCaseListGroup("Key decisions", decisions)
+      );
     }
 
-    if (items.length) {
-      const listItems = items.map((item) => `<li>${item}</li>`).join("");
-      parts.push(`
-                <div class="modal-case-group">
-                    <div class="modal-case-label">Highlights</div>
-                    <ul class="modal-case-list">${listItems}</ul>
-                </div>
-            `);
+    if (value) {
+      caseStudyContainer.append(
+        createCaseGroup("What this project proves", value)
+      );
     }
-
-    caseStudyContainer.innerHTML = parts.join("");
   }
 
   function open(card) {
@@ -799,7 +839,7 @@ const ModalController = (() => {
     // Populate content
     title.textContent = card.dataset.title;
     desc.textContent = card.dataset.description;
-    tech.textContent = `Tech: ${card.dataset.tech}`;
+    tech.textContent = `Stack: ${card.dataset.tech}`;
     renderCaseStudy(card);
     if (card.dataset.github) {
       github.href = card.dataset.github;
@@ -814,6 +854,8 @@ const ModalController = (() => {
     if (card.dataset.live) {
       live.href = card.dataset.live;
       live.style.display = "";
+      live.target = "_blank";
+      live.rel = "noopener noreferrer";
     } else {
       live.style.display = "none";
     }
@@ -862,10 +904,39 @@ const ModalController = (() => {
     });
   }
 
+  function bindFocusTrap() {
+    overlay.addEventListener("keydown", (e) => {
+      if (e.key === "Tab" && !overlay.hidden) {
+        // Get all focusable elements within the modal
+        const focusableElements = Array.from(
+          overlay.querySelectorAll('button, a, [tabindex]:not([tabindex="-1"])')
+        ).filter(el => !el.hasAttribute("disabled") && el.offsetParent !== null);
+
+        if (focusableElements.length === 0) return;
+
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+
+        if (e.shiftKey) {
+          if (document.activeElement === firstElement) {
+            e.preventDefault();
+            lastElement.focus();
+          }
+        } else {
+          if (document.activeElement === lastElement) {
+            e.preventDefault();
+            firstElement.focus();
+          }
+        }
+      }
+    });
+  }
+
   function init() {
     if (!overlay) return;
     bindCards();
     bindCloseActions();
+    bindFocusTrap();
   }
 
   // Public helper to open modal by project title (used by command palette / blog)
@@ -890,6 +961,7 @@ const ProjectFilterController = (() => {
     const searchInput = document.getElementById("project-search");
     const filterButtons = document.querySelectorAll(".filter-btn");
     const projects = document.querySelectorAll(".project-card");
+    const emptyState = document.getElementById("project-empty");
 
     if (!projects.length) return;
 
@@ -897,22 +969,31 @@ const ProjectFilterController = (() => {
 
     function filterProjects() {
       const query = searchInput?.value.toLowerCase().trim() || "";
+      let visibleCount = 0;
 
       projects.forEach((card) => {
-        const text =
-          `${card.dataset.title} ${card.dataset.description} ${card.dataset.tech}`.toLowerCase();
-        const matchesSearch = text.includes(query);
+        const searchableText = Object.values(card.dataset)
+          .join(" ")
+          .toLowerCase();
+        const categories = (card.dataset.category || "")
+          .split(/\s+/)
+          .filter(Boolean);
+        const matchesSearch = searchableText.includes(query);
         const matchesFilter =
-          activeFilter === "all" ||
-          card.dataset.tech.toLowerCase().includes(activeFilter);
+          activeFilter === "all" || categories.includes(activeFilter);
 
         if (matchesSearch && matchesFilter) {
           card.hidden = false;
           card.style.animation = "fadeInUp 0.4s ease forwards";
+          visibleCount += 1;
         } else {
           card.hidden = true;
         }
       });
+
+      if (emptyState) {
+        emptyState.hidden = visibleCount !== 0;
+      }
     }
 
     // Debounced search
@@ -933,6 +1014,8 @@ const ProjectFilterController = (() => {
         filterProjects();
       });
     });
+
+    filterProjects();
   }
 
   return { init };
@@ -963,6 +1046,7 @@ const CommandPalette = (() => {
   let commands = [];
   let filtered = [];
   let activeIndex = 0;
+  let lastFocusedElement = null;
 
   function buildCommands() {
     const base = [
@@ -1013,23 +1097,23 @@ const CommandPalette = (() => {
         shortcut: "G",
         keywords: "github code repositories profile",
         action: () =>
-          window.open("https://github.com/022RaTiNdRa", "_blank", "noopener"),
+          window.open("https://github.com/ByteForge24", "_blank", "noopener"),
       },
       {
-        id: "open-portfolio-case",
-        label: "Open Portfolio Website case study",
+        id: "open-typefast-case",
+        label: "Open TypeFast case study",
         meta: "Project",
         shortcut: "1",
-        keywords: "portfolio case study hero animations",
-        action: () => ModalController.openByTitle("Portfolio Website"),
+        keywords: "typefast websocket redis multiplayer typing",
+        action: () => ModalController.openByTitle("TypeFast"),
       },
       {
-        id: "open-student-system",
-        label: "Open Student Management System case study",
+        id: "open-o2c-case",
+        label: "Open O2C Graph Query Engine case study",
         meta: "Project",
         shortcut: "2",
-        keywords: "student management python cli architecture",
-        action: () => ModalController.openByTitle("Student Management System"),
+        keywords: "o2c graph prisma deterministic query engine",
+        action: () => ModalController.openByTitle("O2C Graph Query Engine"),
       },
     ];
 
@@ -1046,6 +1130,7 @@ const CommandPalette = (() => {
 
   function openPalette() {
     if (!overlay || !input || !list) return;
+    lastFocusedElement = document.activeElement;
     overlay.hidden = false;
     overlay.classList.add("active");
     document.body.style.overflow = "hidden";
@@ -1060,6 +1145,9 @@ const CommandPalette = (() => {
     document.body.style.overflow = "";
     setTimeout(() => {
       overlay.hidden = true;
+      if (lastFocusedElement) {
+        lastFocusedElement.focus();
+      }
     }, 150);
   }
 
@@ -1197,6 +1285,34 @@ const CommandPalette = (() => {
     input.addEventListener("keydown", handleKeyDown);
   }
 
+  function bindFocusTrap() {
+    overlay.addEventListener("keydown", (e) => {
+      if (e.key === "Tab" && !overlay.hidden) {
+        // Get all focusable elements within the palette
+        const focusableElements = Array.from(
+          overlay.querySelectorAll('input, button, [tabindex]:not([tabindex="-1"])')
+        ).filter(el => !el.hasAttribute("disabled"));
+
+        if (focusableElements.length === 0) return;
+
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+
+        if (e.shiftKey) {
+          if (document.activeElement === firstElement) {
+            e.preventDefault();
+            lastElement.focus();
+          }
+        } else {
+          if (document.activeElement === lastElement) {
+            e.preventDefault();
+            firstElement.focus();
+          }
+        }
+      }
+    });
+  }
+
   function bindOverlayDismiss() {
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) {
@@ -1217,6 +1333,7 @@ const CommandPalette = (() => {
 
     bindGlobalShortcut();
     bindInput();
+    bindFocusTrap();
     bindOverlayDismiss();
   }
 
@@ -1225,8 +1342,10 @@ const CommandPalette = (() => {
 
 // ============================================================
 // SMOOTH SCROLL LINKS
-// Smooth scroll for all anchor links
+// Smooth scroll for all anchor links, respecting prefers-reduced-motion
 // ============================================================
+const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
   anchor.addEventListener("click", function (e) {
     const href = this.getAttribute("href");
@@ -1235,7 +1354,7 @@ document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
     e.preventDefault();
     const target = document.querySelector(href);
     if (target) {
-      target.scrollIntoView({ behavior: "smooth" });
+      target.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth" });
     }
   });
 });
@@ -1259,33 +1378,14 @@ styleSheet.textContent = `
 document.head.appendChild(styleSheet);
 
 // ============================================================
-// BACKEND API CONNECTION (DEV / TEST)
+// API CONFIGURATION
 // ============================================================
 
 const API_BASE_URL = "https://portfolio-website-x7bt.onrender.com";
 
-
-fetch(`${API_BASE_URL}/api/hello`)
-  .then((res) => res.json())
-  .then((data) => {
-    console.log("Backend response:", data);
-
-    // Optional: show on page (temporary)
-    const el = document.createElement("p");
-    el.textContent = data.message;
-    el.style.marginTop = "20px";
-    el.style.color = "#00ffcc";
-    document.body.appendChild(el);
-  })
-  .catch((err) => {
-    console.error("Error connecting to backend:", err);
-  });
-
 // ============================================================
 // CONTACT FORM → BACKEND
 // ============================================================
-
-
 
 const form = document.getElementById("contact-form");
 const statusText = document.getElementById("formStatus");
@@ -1294,10 +1394,16 @@ if (form) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
 
+    const submitBtn = form.querySelector('button[type="submit"]');
     const name = form.elements.name.value;
     const email = form.elements.email.value;
     const message = form.elements.message.value;
 
+    // Disable button during submission
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.setAttribute("aria-busy", "true");
+    }
     statusText.textContent = "Sending...";
 
     try {
@@ -1320,6 +1426,12 @@ if (form) {
     } catch (err) {
       console.error(err);
       statusText.textContent = "❌ Server error. Try again later.";
+    } finally {
+      // Re-enable button
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.removeAttribute("aria-busy");
+      }
     }
   });
 }
